@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Wrench, CheckCircle, Store, Truck, MapPin, Info, MessageCircle, Mail, Clock, ArrowRight, AlertCircle, Check, AlertTriangle } from 'lucide-react';
+import { CheckCircle, Truck, MapPin, Info, MessageCircle, Mail, Clock, ArrowRight, AlertCircle, Check, AlertTriangle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { fetchApplianceCategoriesApi, getApplianceCategoriesSync } from '../lib/categories';
 import { cn } from '../lib/utils';

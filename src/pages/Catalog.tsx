@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Search, Filter, ShoppingCart, ShoppingBag, X, ChevronLeft, ChevronRight, Star, Flame, Sparkles, ArrowRight, Check, RotateCcw, Heart, Info, FileText, Eye, MessageCircle, RefreshCw } from 'lucide-react';
+import { Search, Filter, ShoppingCart, ShoppingBag, X, ChevronLeft, ChevronRight, Star, Sparkles, ArrowRight, Check, RotateCcw, Heart, Info, Eye, MessageCircle, RefreshCw } from 'lucide-react';
 import { Product } from '../types';
 import { cn } from '../lib/utils';
 import { useFavorites } from '../lib/wishlistStorage';

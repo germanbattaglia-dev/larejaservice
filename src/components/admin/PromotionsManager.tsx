@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { 
   Sparkles, 
   Plus, 
@@ -10,13 +10,9 @@ import {
   EyeOff, 
   Tag, 
   Flame, 
-  ArrowRight, 
   RotateCcw, 
   ExternalLink,
-  Percent,
-  Clock,
-  Layers,
-  ShoppingBag
+  Layers
 } from 'lucide-react';
 import { 
   Promotion, 
@@ -27,13 +23,11 @@ import { cn } from '../../lib/utils';
 export default function PromotionsManager() {
   const {
     promotions,
-    isLoading,
     togglePromotion,
     toggleAll,
     deletePromotion: removePromotion,
     upsertPromotion: savePromotion,
-    resetDefaultPromotions: resetPromotions,
-    refresh
+    resetDefaultPromotions: resetPromotions
   } = usePromotions();
 
   const [editingPromo, setEditingPromo] = useState<Promotion | null>(null);

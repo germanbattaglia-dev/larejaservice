@@ -8,8 +8,6 @@ import {
   Wrench, 
   Settings, 
   Calendar, 
-  User, 
-  Tag, 
   MessageCircle, 
   MapPin, 
   Phone, 
@@ -300,7 +298,6 @@ export default function Tracking() {
                 {steps.map((step, idx) => {
                   const isCompleted = idx < statusInfo.stepIndex;
                   const isCurrent = idx === statusInfo.stepIndex;
-                  const isPending = idx > statusInfo.stepIndex;
 
                   return (
                     <div 

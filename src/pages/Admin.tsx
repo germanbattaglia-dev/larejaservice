@@ -1,30 +1,18 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
-import { Package, Wrench, DollarSign, Activity, Lock, LogOut, KeyRound, Tag, Plus, Edit3, Trash2, Check, X, Layers, ShoppingBag, Image as ImageIcon, Search, Code, Link2, Copy, Terminal, CheckCircle2, RotateCcw, Cpu, Upload, Sparkles, RefreshCw, AlertTriangle, AlertCircle, ShoppingCart, CreditCard, Receipt, FileText, Phone, MessageCircle, Boxes, TrendingDown, Printer, ArrowRight, CheckSquare, Mail, Send, Loader2, Star, Filter, ExternalLink, Flame, Store, Truck, Share2 } from 'lucide-react';
+import { Package, Wrench, DollarSign, Activity, Lock, LogOut, KeyRound, Tag, Plus, Edit3, Trash2, Check, X, ShoppingBag, Image as ImageIcon, Search, Link2, Copy, Terminal, CheckCircle2, RotateCcw, Cpu, Upload, Sparkles, RefreshCw, AlertTriangle, AlertCircle, MessageCircle, Boxes, Printer, Mail, Send, Loader2, Star, Filter, ExternalLink, Flame, Store, Truck, Share2 } from 'lucide-react';
 import PromotionsManager from '../components/admin/PromotionsManager';
-import MercadoLibrePanel from '../components/admin/MercadoLibrePanel';
 import GmailMonitorPanel from '../components/admin/GmailMonitorPanel';
 import SocialPostModal from '../components/admin/SocialPostModal';
 import { cn } from '../lib/utils';
-import { 
-  fetchApplianceCategoriesApi, 
-  addApplianceCategoryApi, 
-  updateApplianceCategoryApi, 
-  deleteApplianceCategoryApi, 
-  resetApplianceCategoriesApi,
-  detectCategoryFromName
-} from '../lib/categories';
+import { detectCategoryFromName } from '../lib/categories';
 import {
   getLocalStoredProducts,
   saveLocalStoredProducts,
-  getDeletedProductIds,
   markProductIdDeleted,
   unmarkProductIdDeleted,
-  mergeServerAndLocalProducts,
-  sortProductsNewestFirst,
-  LOCAL_STORAGE_PRODUCTS_KEY,
-  LOCAL_STORAGE_DELETED_KEY
+  mergeServerAndLocalProducts
 } from '../lib/productsStorage';
 import {
   fetchProductsDirect,
@@ -47,29 +35,12 @@ import {
   updateRepairStatusDirect,
   deleteRepairDirect,
   getAdminStatsDirect,
-  createPosSaleDirect,
   getRepairsIntegrationDirect,
   saveRepairsIntegrationDirect,
   testRepairWebhookDirect,
   printRepairVoucherDirect,
   tryBackendJsonPost,
 } from '../lib/firestoreStore';
-
-function pruneDeletedProductIds(currentServerIds: Set<string>) {
-  try {
-    const ids = getDeletedProductIds();
-    let changed = false;
-    for (const id of ids) {
-      if (!currentServerIds.has(id)) {
-        ids.delete(id);
-        changed = true;
-      }
-    }
-    if (changed) {
-      localStorage.setItem(LOCAL_STORAGE_DELETED_KEY, JSON.stringify(Array.from(ids)));
-    }
-  } catch (e) {}
-}
 
 function safeConfirm(message: string): boolean {
   try {
@@ -96,10 +67,8 @@ export default function Admin() {
   const [loginError, setLoginError] = useState('');
   const [rememberSession, setRememberSession] = useState(true);
 
-  const [activeTab, setActiveTab] = useState<'repairs' | 'catalog' | 'config' | 'api' | 'mercadolibre' | 'gmail'>('repairs');
+  const [activeTab, setActiveTab] = useState<'repairs' | 'catalog' | 'config' | 'api' | 'gmail'>('repairs');
   const [activeConfigTab, setActiveConfigTab] = useState<'categories' | 'appliance-categories' | 'brands' | 'promotions' | 'integrations'>('categories');
-  const [copiedEndpoint, setCopiedEndpoint] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
   const [copiedRepairsUrl, setCopiedRepairsUrl] = useState(false);
   const [copiedUnprintedUrl, setCopiedUnprintedUrl] = useState(false);
 
@@ -123,12 +92,6 @@ export default function Admin() {
   const [quickBrands, setQuickBrands] = useState<string[]>([]);
   const [newBrandInput, setNewBrandInput] = useState('');
 
-  // Equipment Categories state
-  const [applianceCategories, setApplianceCategories] = useState<string[]>([]);
-  const [newApplianceCatInput, setNewApplianceCatInput] = useState('');
-  const [editingApplianceCat, setEditingApplianceCat] = useState<string | null>(null);
-  const [editApplianceCatValue, setEditApplianceCatValue] = useState('');
-
   // Password change state
   const [showPasswordModal, setShowPasswordModal] = useState(false);
   const [newPassInput, setNewPassInput] = useState('');
@@ -138,29 +101,6 @@ export default function Admin() {
   // Restock List Modal state
   const [showRestockModal, setShowRestockModal] = useState(false);
   const [copiedRestockList, setCopiedRestockList] = useState(false);
-
-  // POS (Punto de Venta) state
-  const [posCart, setPosCart] = useState<{ product: any; quantity: number }[]>([]);
-  const [posSearch, setPosSearch] = useState('');
-  const [posPaymentMethod, setPosPaymentMethod] = useState<'efectivo' | 'transferencia' | 'tarjeta'>('efectivo');
-  const [posCustomerName, setPosCustomerName] = useState('');
-  const [posCashPaid, setPosCashPaid] = useState('');
-  const [posLoading, setPosLoading] = useState(false);
-  const [posSuccessModal, setPosSuccessModal] = useState<any | null>(null);
-  const [posMessage, setPosMessage] = useState<{ text: string; type: 'success' | 'error' | 'warning' } | null>(null);
-
-  // Api Test State
-  const [apiTestForm, setApiTestForm] = useState({
-    customerName: 'Juan Pérez',
-    phone: '2926 554433',
-    email: 'juan@ejemplo.com',
-    applianceType: 'Lavarropas',
-    brandModel: 'Drean Next 8.12',
-    problem: 'No centrifuga ni carga agua',
-    serviceType: 'pickup',
-    address: 'Av. Casey 450'
-  });
-  const [apiTestResult, setApiTestResult] = useState<any>(null);
 
   const [stats, setStats] = useState<{ totalOrders: number; totalRepairs: number; revenue: number; activeRepairs: number }>({
     totalOrders: 0,
@@ -173,7 +113,6 @@ export default function Admin() {
   const [products, setProducts] = useState<any[]>(() => getLocalStoredProducts());
   const [loading, setLoading] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [fetchError, setFetchError] = useState<string | null>(null);
 
   // Category management states
   const [newCategory, setNewCategory] = useState('');
@@ -295,9 +234,7 @@ export default function Admin() {
     if (isAuthenticated) {
       fetchData(true);
       const params = new URLSearchParams(window.location.search);
-      if (params.get('mercadolibre') || params.get('tab') === 'mercadolibre') {
-        setActiveTab('mercadolibre');
-      } else if (params.get('gmail') || params.get('tab') === 'gmail') {
+      if (params.get('gmail') || params.get('tab') === 'gmail') {
         setActiveTab('gmail');
       } else if (params.get('tab') === 'catalog' || params.get('tab') === 'products') {
         setActiveTab('catalog');
@@ -369,7 +306,6 @@ export default function Admin() {
   const fetchData = async (showLoadingSpinner = false, forceRefresh = false) => {
     if (showLoadingSpinner) setLoading(true);
     else setIsRefreshing(true);
-    setFetchError(null);
 
     try {
       const [repairsData, statsData, categoriesData, productsData, brandsData] = await Promise.all([
@@ -393,7 +329,6 @@ export default function Admin() {
           .filter(c => typeof c === 'string' && c.trim() && !c.toLowerCase().includes('otro'))
           .sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
         setCategories(sortedCats);
-        setApplianceCategories(sortedCats);
       }
       if (Array.isArray(productsData)) {
         const consolidated = mergeServerAndLocalProducts(productsData);
@@ -410,7 +345,6 @@ export default function Admin() {
       }).catch(() => {});
     } catch (err) {
       console.error('Error general al cargar datos de admin:', err);
-      setFetchError('Se cargaron los datos disponibles. Si faltan datos, podés presionar "Actualizar".');
     } finally {
       if (showLoadingSpinner) setLoading(false);
       setIsRefreshing(false);
@@ -449,55 +383,6 @@ export default function Admin() {
       setWebhookMessage({ text: `Error de red: ${err?.message || 'Fallo de conexión.'}`, type: 'error' });
     } finally {
       setWebhookTesting(false);
-    }
-  };
-
-  // Equipment categories management handlers (API integrated)
-  const handleAddApplianceCategory = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = newApplianceCatInput.trim();
-    if (!trimmed) return;
-    try {
-      const updated = await addApplianceCategoryApi(trimmed);
-      setApplianceCategories(updated);
-      setNewApplianceCatInput('');
-    } catch (err: any) {
-      alert(err.message || 'Error al agregar la categoría');
-    }
-  };
-
-  const handleSaveApplianceCategoryRename = async (oldName: string) => {
-    const trimmed = editApplianceCatValue.trim();
-    if (!trimmed) return;
-    try {
-      const updated = await updateApplianceCategoryApi(oldName, trimmed);
-      setApplianceCategories(updated);
-      setEditingApplianceCat(null);
-      setEditApplianceCatValue('');
-    } catch (err: any) {
-      alert(err.message || 'Error al renombrar la categoría');
-    }
-  };
-
-  const handleDeleteApplianceCategory = async (catToDelete: string) => {
-    if (safeConfirm(`¿Estás seguro de eliminar la categoría "${catToDelete}"?`)) {
-      try {
-        const updated = await deleteApplianceCategoryApi(catToDelete);
-        setApplianceCategories(updated);
-      } catch (err: any) {
-        alert(err.message || 'Error al eliminar la categoría');
-      }
-    }
-  };
-
-  const handleResetApplianceCategories = async () => {
-    if (safeConfirm('¿Desea restablecer las categorías de equipos a la lista predeterminada?')) {
-      try {
-        const updated = await resetApplianceCategoriesApi();
-        setApplianceCategories(updated);
-      } catch (err: any) {
-        alert(err.message || 'Error al restablecer las categorías');
-      }
     }
   };
 
@@ -1032,127 +917,6 @@ export default function Admin() {
     }
   };
 
-  // POS Handlers
-  const handleAddToCart = (prod: any) => {
-    const existingIndex = posCart.findIndex(item => item.product.id === prod.id);
-    const minS = prod.minStock !== undefined ? Number(prod.minStock) : 2;
-    const currentS = Number(prod.stock) || 0;
-
-    if (existingIndex >= 0) {
-      const newQty = posCart[existingIndex].quantity + 1;
-      const remainingStock = currentS - newQty;
-      const updated = [...posCart];
-      updated[existingIndex].quantity = newQty;
-      setPosCart(updated);
-
-      if (remainingStock <= minS) {
-        setPosMessage({
-          text: `⚠️ ¡Alerta de Reposición! Tras vender esta unidad, "${prod.name}" quedará con ${Math.max(0, remainingStock)} un. (Stock mínimo configurado: ${minS}). Acordate de pedir al proveedor.`,
-          type: 'warning'
-        });
-      }
-    } else {
-      const remainingStock = currentS - 1;
-      setPosCart(prev => [...prev, { product: prod, quantity: 1 }]);
-
-      if (remainingStock <= minS) {
-        setPosMessage({
-          text: `⚠️ ¡Alerta de Reposición! "${prod.name}" tiene ${currentS} un. y quedará en ${Math.max(0, remainingStock)} un. (Stock mínimo: ${minS}). ¡Pedir reposición!`,
-          type: 'warning'
-        });
-      }
-    }
-  };
-
-  const handleUpdateCartQty = (productId: string, newQty: number) => {
-    if (newQty <= 0) {
-      setPosCart(prev => prev.filter(item => item.product.id !== productId));
-      return;
-    }
-    const item = posCart.find(i => i.product.id === productId);
-    if (item) {
-      const currentS = Number(item.product.stock) || 0;
-      const minS = item.product.minStock !== undefined ? Number(item.product.minStock) : 2;
-      const remaining = currentS - newQty;
-
-      if (remaining <= minS) {
-        setPosMessage({
-          text: `⚠️ ¡Alerta de Reposición! Tras vender ${newQty} un., "${item.product.name}" quedará en ${Math.max(0, remaining)} un. (Mínimo: ${minS}).`,
-          type: 'warning'
-        });
-      }
-    }
-    setPosCart(prev => prev.map(item => item.product.id === productId ? { ...item, quantity: newQty } : item));
-  };
-
-  const handleRemoveFromCart = (productId: string) => {
-    setPosCart(prev => prev.filter(item => item.product.id !== productId));
-  };
-
-  const handleProcessPosSale = async () => {
-    if (posCart.length === 0) {
-      setPosMessage({ text: 'El carrito de mostrador está vacío', type: 'error' });
-      return;
-    }
-    setPosLoading(true);
-    setPosMessage(null);
-
-    const itemsPayload = posCart.map(item => ({
-      id: item.product.id,
-      name: item.product.name,
-      code: item.product.code || '',
-      price: Number(item.product.price) || 0,
-      quantity: item.quantity,
-      minStock: item.product.minStock !== undefined ? Number(item.product.minStock) : 2,
-      maxStock: item.product.maxStock !== undefined ? Number(item.product.maxStock) : 10,
-      previousStock: Number(item.product.stock) || 0,
-      remainingStock: (Number(item.product.stock) || 0) - item.quantity
-    }));
-
-    const total = itemsPayload.reduce((sum, i) => sum + (i.price * i.quantity), 0);
-
-    try {
-      const data = await createPosSaleDirect({
-        items: itemsPayload,
-        paymentMethod: posPaymentMethod,
-        customerName: posCustomerName.trim() || 'Consumidor Final',
-      });
-
-      const criticalItems = itemsPayload.filter(i => i.remainingStock <= i.minStock);
-
-      setPosSuccessModal({
-        saleId: data.id || `POS-${Math.floor(1000 + Math.random() * 9000)}`,
-        date: new Date().toLocaleString('es-AR'),
-        items: itemsPayload,
-        total,
-        paymentMethod: posPaymentMethod,
-        customerName: posCustomerName.trim() || 'Consumidor Final',
-        cashPaid: posCashPaid ? Number(posCashPaid) : null,
-        change: posCashPaid && Number(posCashPaid) > total ? Number(posCashPaid) - total : 0,
-        criticalItems
-      });
-
-      // Update local products stock
-      setProducts(prev => prev.map(p => {
-        const soldItem = itemsPayload.find(i => i.id === p.id);
-        if (soldItem) {
-          return { ...p, stock: Math.max(0, (Number(p.stock) || 0) - soldItem.quantity) };
-        }
-        return p;
-      }));
-
-      setPosCart([]);
-      setPosCustomerName('');
-      setPosCashPaid('');
-      setPosSearch('');
-      fetchData(false);
-    } catch (err: any) {
-      setPosMessage({ text: 'Error al registrar venta en Firebase: ' + (err.message || ''), type: 'error' });
-    } finally {
-      setPosLoading(false);
-    }
-  };
-
   const handleCopyRestockList = () => {
     const lowStockItems = products.filter(p => {
       const s = Number(p.stock) || 0;
@@ -1291,7 +1055,6 @@ export default function Admin() {
         ? [...data].filter(c => typeof c === 'string' && c.trim() && !c.toLowerCase().includes('otro')).sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }))
         : [];
       setCategories(sorted);
-      setApplianceCategories(sorted);
       setNewCategory('');
       setCatMessage({ text: 'Categoría unificada agregada y ordenada de A-Z', type: 'success' });
     } catch (err: any) {
@@ -1312,7 +1075,6 @@ export default function Admin() {
         ? [...data].filter(c => typeof c === 'string' && c.trim() && !c.toLowerCase().includes('otro')).sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }))
         : [];
       setCategories(sorted);
-      setApplianceCategories(sorted);
       setEditingCategory(null);
       setCatMessage({ text: 'Categoría modificada correctamente', type: 'success' });
       fetchData();
@@ -1331,7 +1093,6 @@ export default function Admin() {
         ? [...data].filter(c => typeof c === 'string' && c.trim() && !c.toLowerCase().includes('otro')).sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }))
         : [];
       setCategories(sorted);
-      setApplianceCategories(sorted);
       setCatMessage({ text: 'Categoría eliminada', type: 'success' });
     } catch (err: any) {
       setCatMessage({ text: err?.message || 'Error al eliminar categoría', type: 'error' });
@@ -1347,7 +1108,6 @@ export default function Admin() {
         ? [...data].filter(c => typeof c === 'string' && c.trim() && !c.toLowerCase().includes('otro')).sort((a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' }))
         : [];
       setCategories(sorted);
-      setApplianceCategories(sorted);
       setCatMessage({ text: 'Categorías unificadas restablecidas al orden alfabético A-Z', type: 'success' });
     } catch (err: any) {
       setCatMessage({ text: err?.message || 'Error al restablecer categorías', type: 'error' });
@@ -1559,19 +1319,6 @@ export default function Admin() {
             >
               <Cpu className="w-4 h-4 text-slate-400" />
               Configuración
-            </button>
-
-            <button
-              onClick={() => setActiveTab('mercadolibre')}
-              className={cn(
-                "px-5 py-3 font-bold text-sm rounded-t-lg transition-colors flex items-center gap-2 whitespace-nowrap cursor-pointer",
-                activeTab === 'mercadolibre'
-                  ? "bg-gray-100 text-slate-900 border-t-2 border-[#FFE600]"
-                  : "text-slate-400 hover:text-white hover:bg-slate-800"
-              )}
-            >
-              <ShoppingBag className="w-4 h-4 text-[#FFE600]" />
-              Mercado Libre
             </button>
 
             <button
@@ -3107,10 +2854,6 @@ export default function Admin() {
           <PromotionsManager />
         )}
 
-        {activeTab === 'mercadolibre' && (
-          <MercadoLibrePanel />
-        )}
-
         {activeTab === 'gmail' && (
           <GmailMonitorPanel
             onOpenRepairModalWithData={(data) => {
@@ -3801,84 +3544,6 @@ export default function Admin() {
                 className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-bold rounded-xl text-xs transition-colors"
               >
                 Cerrar Planilla
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* POS Sale Success Modal */}
-      {posSuccessModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4 animate-in fade-in zoom-in-95 duration-200">
-            <div className="text-center space-y-1">
-              <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-full flex items-center justify-center mx-auto mb-2">
-                <CheckCircle2 className="w-7 h-7" />
-              </div>
-              <h3 className="font-black text-slate-900 text-xl">¡Venta Registrada con Éxito!</h3>
-              <p className="text-xs text-slate-500">Comprobante de Venta en Mostrador #{(posSuccessModal.id || '').slice(-6).toUpperCase()}</p>
-            </div>
-
-            <div className="p-4 bg-slate-50 rounded-xl space-y-2 text-xs border border-gray-200">
-              <div className="flex justify-between text-slate-600">
-                <span>Cliente:</span>
-                <strong className="text-slate-900">{posSuccessModal.customerName || 'Consumidor Final'}</strong>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Medio de Pago:</span>
-                <strong className="text-slate-900 capitalize">{posSuccessModal.paymentMethod || 'Efectivo'}</strong>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Fecha y Hora:</span>
-                <strong className="text-slate-900">{new Date(posSuccessModal.createdAt || Date.now()).toLocaleString('es-AR')}</strong>
-              </div>
-
-              <div className="pt-2 border-t border-gray-200 space-y-1">
-                <span className="font-bold text-slate-700 block uppercase text-[10px]">Artículos Cobrados:</span>
-                {posSuccessModal.items?.map((item: any, idx: number) => (
-                  <div key={idx} className="flex justify-between text-[11px] text-slate-800">
-                    <span>{item.quantity}x {item.product?.name || item.name}</span>
-                    <span className="font-bold">${(Number(item.price || item.product?.price || 0) * item.quantity).toLocaleString('es-AR')}</span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="pt-2 border-t border-gray-300 flex justify-between items-center text-sm font-black text-slate-900">
-                <span>TOTAL COBRADO:</span>
-                <span className="text-emerald-700 text-base">${Number(posSuccessModal.totalAmount || 0).toLocaleString('es-AR')}</span>
-              </div>
-            </div>
-
-            {/* Low stock warning on receipt if any product reached min stock */}
-            {posSuccessModal.lowStockAlerts && posSuccessModal.lowStockAlerts.length > 0 && (
-              <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-xs text-amber-950 font-bold space-y-1">
-                <div className="flex items-center gap-1.5 text-amber-900">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>Aviso de Stock Generado:</span>
-                </div>
-                {posSuccessModal.lowStockAlerts.map((alertText: string, i: number) => (
-                  <div key={i} className="text-[11px] font-medium text-amber-800 pl-5">
-                    • {alertText}
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex gap-2 pt-2">
-              <button
-                onClick={() => {
-                  window.print();
-                }}
-                className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl text-xs transition-colors flex items-center justify-center gap-1.5"
-              >
-                <FileText className="w-4 h-4" />
-                Imprimir Ticket
-              </button>
-              <button
-                onClick={() => setPosSuccessModal(null)}
-                className="flex-1 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-black rounded-xl text-xs transition-colors"
-              >
-                Listo / Nueva Venta
               </button>
             </div>
           </div>

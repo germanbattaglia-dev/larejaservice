@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Heart, X, Trash2, ShoppingCart, MessageCircle, ArrowRight, ExternalLink } from 'lucide-react';
+import { Heart, X, Trash2, MessageCircle, ArrowRight, ExternalLink } from 'lucide-react';
 import { useFavorites } from '../../lib/wishlistStorage';
 import { Product } from '../../types';
 import { getLocalStoredProducts, mergeServerAndLocalProducts } from '../../lib/productsStorage';

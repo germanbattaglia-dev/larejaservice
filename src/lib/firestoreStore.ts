@@ -626,7 +626,6 @@ export async function createProductDirect(body: any): Promise<Product> {
           ? 'Reacondicionado A+'
           : 'Nuevo',
     applianceType: body?.applianceType ? String(body.applianceType).trim() : '',
-    mercadoLibre: body?.mercadoLibre && typeof body.mercadoLibre === 'object' ? body.mercadoLibre : null,
   };
 
   newProduct = sanitizeProductPayload(newProduct);
@@ -701,7 +700,6 @@ export async function updateProductDirect(id: string, body: any): Promise<Produc
     condition: body.condition !== undefined ? String(body.condition).trim() : (existing.condition || 'Nuevo'),
     applianceType:
       body.applianceType !== undefined ? String(body.applianceType).trim() : (existing.applianceType || ''),
-    mercadoLibre: body.mercadoLibre !== undefined ? body.mercadoLibre : (existing.mercadoLibre ?? null),
   };
 
   updatedProduct = sanitizeProductPayload(updatedProduct);
@@ -1472,7 +1470,6 @@ export async function createWebOrderDirect(body: any): Promise<any> {
             name: product.name,
             price,
             code: product.code || product.sku || '',
-            mercadoLibreItemId: product?.mercadoLibre?.itemId || null,
           });
         }
 

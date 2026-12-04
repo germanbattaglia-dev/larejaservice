@@ -5,19 +5,8 @@ import path from 'path';
 import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 import { initializeApp, getApps } from 'firebase/app';
-import { getFirestore, setLogLevel, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, query, where, writeBatch, runTransaction } from 'firebase/firestore';
+import { getFirestore, setLogLevel, collection, doc, getDoc, getDocs, setDoc, updateDoc, deleteDoc, writeBatch, runTransaction } from 'firebase/firestore';
 import { sendPickupRequestEmail, sendContactFormEmail } from './mailer';
-import {
-  createOAuthState,
-  exchangeCodeForToken,
-  getAuthorizationUrl,
-  getMLRedirectUri,
-  getMLStatus,
-  clearMLToken,
-  mlRequest,
-  getValidMLAccessToken,
-  persistMLToken
-} from './mercadolibre';
 
 // Prevent process crashes on unhandled errors
 process.on('uncaughtException', (err) => {
@@ -1207,480 +1196,6 @@ function parseCleanPrice(price: any): number {
 }
 
 // ----------------------------------------------------
-// Mercado Libre Integration Helpers & Endpoints
-// ----------------------------------------------------
-const pendingMLStates = new Map<string, { createdAt: number }>();
-
-function publicAppUrl(): string {
-  return (process.env.APP_URL || 'https://larejaservice.com.ar').replace(/\/$/, '');
-}
-
-function mlItemIdForProduct(product: any): string | null {
-  const id = product?.mercadoLibre?.itemId;
-  return id ? String(id).trim() : null;
-}
-
-async function syncProductToMercadoLibre(product: any): Promise<any> {
-  const itemId = mlItemIdForProduct(product);
-  if (!itemId) return { skipped: true, reason: 'Producto sin publicación vinculada' };
-
-  try {
-    const payload: any = {
-      available_quantity: Math.max(0, Number(product.stock) || 0),
-      price: Math.max(0, Number(product.price) || 0)
-    };
-
-    const result = await mlRequest(db, `/items/${encodeURIComponent(itemId)}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload)
-    });
-
-    const ml = {
-      ...(product.mercadoLibre || {}),
-      itemId,
-      status: result?.status || product.mercadoLibre?.status || 'active',
-      permalink: result?.permalink || product.mercadoLibre?.permalink,
-      lastSyncAt: Date.now(),
-      lastSyncStatus: 'ok',
-      lastSyncError: ''
-    };
-
-    const updated = { ...product, mercadoLibre: ml };
-    localProductsCache.set(String(product.id), updated);
-    saveProductsToDisk();
-
-    await setDoc(doc(db, 'products', String(product.id)), {
-      mercadoLibre: ml,
-      updatedAt: Date.now()
-    }, { merge: true }).catch(() => {});
-
-    return result;
-  } catch (e: any) {
-    const ml = {
-      ...(product.mercadoLibre || {}),
-      itemId,
-      lastSyncAt: Date.now(),
-      lastSyncStatus: 'error',
-      lastSyncError: String(e?.message || e).slice(0, 500)
-    };
-    const updated = { ...product, mercadoLibre: ml };
-    localProductsCache.set(String(product.id), updated);
-    saveProductsToDisk();
-    await setDoc(doc(db, 'products', String(product.id)), { mercadoLibre: ml }, { merge: true }).catch(() => {});
-    throw e;
-  }
-}
-
-async function findProductByMLItemId(itemId: string): Promise<any | null> {
-  if (!itemId) return null;
-  const cleanId = String(itemId).trim();
-  for (const product of localProductsCache.values()) {
-    if (String(product?.mercadoLibre?.itemId || '').trim() === cleanId) return product;
-  }
-  try {
-    const snapshot = await getDocs(collection(db, 'products'));
-    for (const snap of snapshot.docs) {
-      const p = { ...snap.data(), id: snap.id } as any;
-      if (String(p?.mercadoLibre?.itemId || '').trim() === cleanId) {
-        localProductsCache.set(String(p.id), p);
-        return p;
-      }
-    }
-  } catch (err) {
-    console.warn('[Mercado Libre] findProductByMLItemId error:', err);
-  }
-  return null;
-}
-
-async function applyMercadoLibreOrder(orderId: string): Promise<any> {
-  const order = await mlRequest(db, `/orders/${encodeURIComponent(orderId)}`);
-  const orderRef = doc(db, 'mercadolibre_orders', String(orderId));
-  const existingSnap = await getDoc(orderRef);
-  const existing = existingSnap.exists() ? (existingSnap.data() as any) : null;
-
-  const orderStatus = String(order?.status || 'unknown');
-  const paymentStatus = String(order?.payments?.[0]?.status || '');
-  const isCancelled = ['cancelled', 'canceled'].includes(orderStatus);
-  const isPaidOrConfirmed = orderStatus === 'confirmed' || paymentStatus === 'approved' || orderStatus === 'paid';
-
-  if (isCancelled && existing?.inventoryApplied && !existing?.inventoryRestored) {
-    await runTransaction(db, async (tx: any) => {
-      const current = await tx.get(orderRef);
-      if (!current.exists()) return;
-      const currentData = current.data() as any;
-      if (!currentData.inventoryApplied || currentData.inventoryRestored) return;
-
-      for (const oi of (order.order_items || [])) {
-        const itemId = oi?.item?.id;
-        const qty = Number(oi?.quantity) || 0;
-        const product = await findProductByMLItemId(String(itemId));
-        if (!product || qty <= 0) continue;
-
-        const pRef = doc(db, 'products', String(product.id));
-        const pSnap = await tx.get(pRef);
-        if (pSnap.exists()) {
-          const newStock = Math.max(0, Number(pSnap.data().stock || 0) + qty);
-          tx.update(pRef, { stock: newStock, updatedAt: Date.now() });
-          localProductsCache.set(String(product.id), { ...product, stock: newStock });
-        }
-      }
-      tx.update(orderRef, { status: orderStatus, inventoryRestored: true, updatedAt: Date.now() });
-    });
-    saveProductsToDisk();
-    return { status: 'cancelled_restored', orderId };
-  }
-
-  if (isPaidOrConfirmed && !existing?.inventoryApplied) {
-    const productUpdates: any[] = [];
-    await runTransaction(db, async (tx: any) => {
-      const current = await tx.get(orderRef);
-      if (current.exists() && current.data()?.inventoryApplied) return;
-
-      for (const oi of (order.order_items || [])) {
-        const itemId = oi?.item?.id;
-        const qty = Number(oi?.quantity) || 0;
-        if (!itemId || qty <= 0) continue;
-
-        const product = await findProductByMLItemId(String(itemId));
-        if (!product) continue;
-
-        const pRef = doc(db, 'products', String(product.id));
-        const pSnap = await tx.get(pRef);
-        if (!pSnap.exists()) continue;
-
-        const currentStock = Math.max(0, Number(pSnap.data().stock || 0));
-        const remainingStock = Math.max(0, currentStock - qty);
-        tx.update(pRef, { stock: remainingStock, updatedAt: Date.now() });
-
-        productUpdates.push({
-          productId: product.id,
-          quantity: qty,
-          mlItemId: String(itemId),
-          previousStock: currentStock,
-          remainingStock
-        });
-      }
-
-      tx.set(orderRef, {
-        orderId: String(orderId),
-        status: orderStatus,
-        paymentStatus,
-        dateCreated: order.date_created || new Date().toISOString(),
-        totalAmount: order.total_amount || 0,
-        buyer: {
-          id: order.buyer?.id,
-          nickname: order.buyer?.nickname,
-          name: `${order.buyer?.first_name || ''} ${order.buyer?.last_name || ''}`.trim()
-        },
-        items: order.order_items || [],
-        inventoryApplied: true,
-        inventoryRestored: false,
-        productUpdates,
-        updatedAt: Date.now()
-      });
-    });
-
-    for (const update of productUpdates) {
-      const cached = localProductsCache.get(String(update.productId));
-      if (cached) {
-        localProductsCache.set(String(update.productId), { ...cached, stock: update.remainingStock });
-      }
-    }
-    saveProductsToDisk();
-
-    return { status: 'applied', orderId, productUpdates };
-  }
-
-  return { status: 'ignored', orderId, orderStatus };
-}
-
-// Mercado Libre Endpoints
-app.get('/api/mercadolibre/status', async (req, res) => {
-  try {
-    const status = await getMLStatus(db);
-    res.json(status);
-  } catch (e: any) {
-    res.status(500).json({ error: e?.message || 'Error al obtener estado' });
-  }
-});
-
-app.get('/api/mercadolibre/oauth/start', (req, res) => {
-  try {
-    const state = createOAuthState();
-    pendingMLStates.set(state, { createdAt: Date.now() });
-    setTimeout(() => pendingMLStates.delete(state), 15 * 60 * 1000);
-    const url = getAuthorizationUrl(state);
-    res.json({ url });
-  } catch (e: any) {
-    res.status(500).json({ error: e?.message || 'Error al generar enlace de autorización' });
-  }
-});
-
-app.get('/api/mercadolibre/oauth/callback', async (req, res) => {
-  try {
-    const code = String(req.query.code || '');
-    const state = String(req.query.state || '');
-
-    if (!code) return res.status(400).send('Falta el código de autorización de Mercado Libre');
-    if (!state || !pendingMLStates.has(state)) {
-      return res.status(400).send('Estado OAuth no válido o expirado. Por favor, reintenta desde el panel de administración.');
-    }
-    pendingMLStates.delete(state);
-
-    const token = await exchangeCodeForToken(code);
-    await persistMLToken(db, token);
-    await setDoc(doc(db, 'integrations', 'mercadolibre'), {
-      connectedAt: Date.now(),
-      userId: token.userId || null
-    }, { merge: true });
-
-    res.redirect(`${publicAppUrl()}/admin?mercadolibre=connected`);
-  } catch (e: any) {
-    console.error('[Mercado Libre OAuth callback error]:', e);
-    res.status(500).send(`No se pudo conectar Mercado Libre: ${String(e?.message || e)}`);
-  }
-});
-
-app.post('/api/mercadolibre/disconnect', async (req, res) => {
-  try {
-    await clearMLToken(db);
-    res.json({ success: true, message: 'Mercado Libre fue desconectado.' });
-  } catch (e: any) {
-    res.status(500).json({ error: e?.message || 'No se pudo desconectar' });
-  }
-});
-
-app.get('/api/mercadolibre/categories/predict', async (req, res) => {
-  try {
-    const q = String(req.query.q || '').trim();
-    if (!q) return res.status(400).json({ error: 'Falta el título del producto.' });
-    const result = await mlRequest(db, `/sites/MLA/domain_discovery/search?limit=3&q=${encodeURIComponent(q)}`, {}, { optionalAuth: true });
-    res.json(result);
-  } catch (e: any) {
-    res.status(500).json({ error: e?.message || 'No se pudieron predecir categorías' });
-  }
-});
-
-app.get('/api/mercadolibre/categories/:categoryId/attributes', async (req, res) => {
-  try {
-    const result = await mlRequest(db, `/categories/${encodeURIComponent(req.params.categoryId)}/attributes`, {}, { optionalAuth: true });
-    res.json(result);
-  } catch (e: any) {
-    res.status(500).json({ error: e?.message || 'No se pudieron consultar atributos' });
-  }
-});
-
-app.post('/api/mercadolibre/publish/:productId', async (req, res) => {
-  try {
-    const prodId = String(req.params.productId);
-    const source = localProductsCache.get(prodId) || (await getDoc(doc(db, 'products', prodId))).data();
-    if (!source) return res.status(404).json({ error: 'Producto no encontrado.' });
-    if (source?.mercadoLibre?.itemId) {
-      return res.status(409).json({ error: 'El producto ya está publicado en Mercado Libre.', itemId: source.mercadoLibre.itemId });
-    }
-
-    let categoryId = String(req.body?.categoryId || '').trim();
-    let predictedAttributes: any[] = [];
-
-    if (!categoryId) {
-      try {
-        const prediction = await mlRequest(db, `/sites/MLA/domain_discovery/search?limit=1&q=${encodeURIComponent(String(source.name))}`);
-        categoryId = String(prediction?.[0]?.category_id || '');
-        predictedAttributes = Array.isArray(prediction?.[0]?.attributes)
-          ? prediction[0].attributes
-              .map((a: any) => ({ id: a.id, value_id: a.value_id, value_name: a.value_name }))
-              .filter((a: any) => a.id && (a.value_id || a.value_name))
-          : [];
-      } catch (err) {
-        console.warn('Prediction error during publish:', err);
-      }
-    }
-
-    if (!categoryId) {
-      categoryId = 'MLA373740'; // Generic spare parts
-    }
-
-    const listingTypeId = String(req.body?.listingTypeId || 'gold_special');
-    const attributes = Array.isArray(req.body?.attributes) && req.body.attributes.length ? req.body.attributes : predictedAttributes;
-
-    const pictures = (Array.isArray(source.images) && source.images.length > 0 ? source.images : [source.image])
-      .filter(Boolean)
-      .slice(0, 12)
-      .map((url: string) => ({ source: url }))
-      .filter((x: any) => /^https?:\/\//i.test(x.source));
-
-    const finalPictures = pictures.length > 0
-      ? pictures
-      : [{ source: 'https://images.unsplash.com/photo-1581092160607-ee22621dd758?auto=format&fit=crop&w=800&q=80' }];
-
-    const body = {
-      site_id: 'MLA',
-      title: String(source.name).slice(0, 60),
-      category_id: categoryId,
-      price: Math.max(1, Number(source.price) || 1),
-      currency_id: 'ARS',
-      available_quantity: Math.max(0, Number(source.stock) || 0),
-      buying_mode: 'buy_it_now',
-      listing_type_id: listingTypeId,
-      condition: String(source.condition || '').toLowerCase().includes('reacond') ? 'used' : 'new',
-      seller_custom_field: String(source.sku || source.code || prodId),
-      pictures: finalPictures,
-      attributes
-    };
-
-    const created = await mlRequest(db, '/items', {
-      method: 'POST',
-      body: JSON.stringify(body)
-    });
-
-    const ml = {
-      itemId: created.id,
-      status: created.status || 'active',
-      permalink: created.permalink,
-      categoryId,
-      listingTypeId,
-      lastSyncAt: Date.now(),
-      lastSyncStatus: 'ok'
-    };
-
-    const updated = { ...source, id: prodId, mercadoLibre: ml };
-    localProductsCache.set(prodId, updated);
-    saveProductsToDisk();
-
-    await setDoc(doc(db, 'products', prodId), {
-      mercadoLibre: ml,
-      updatedAt: Date.now()
-    }, { merge: true }).catch(() => {});
-
-    res.status(201).json({ success: true, item: created, message: 'Producto publicado exitosamente en Mercado Libre.' });
-  } catch (e: any) {
-    console.error('Error publishing to Mercado Libre:', e);
-    res.status(e?.status || 500).json({
-      error: e?.message || 'No se pudo publicar el producto en Mercado Libre.',
-      details: e?.details || null
-    });
-  }
-});
-
-app.post('/api/mercadolibre/sync/products', async (req, res) => {
-  try {
-    const products = Array.from(localProductsCache.values());
-    const linked = products.filter(p => mlItemIdForProduct(p));
-    let ok = 0;
-    let errors = 0;
-
-    for (const product of linked) {
-      try {
-        await syncProductToMercadoLibre(product);
-        ok++;
-      } catch (err) {
-        errors++;
-      }
-    }
-
-    res.json({
-      success: true,
-      synced: ok,
-      errors,
-      message: `Sincronización terminada: ${ok} publicaciones actualizadas${errors ? `, ${errors} con error` : ''}.`
-    });
-  } catch (e: any) {
-    res.status(500).json({ error: e?.message || 'No se pudo sincronizar el catálogo' });
-  }
-});
-
-app.post('/api/mercadolibre/sync/:productId', async (req, res) => {
-  try {
-    const prodId = String(req.params.productId);
-    const product = localProductsCache.get(prodId) || (await getDoc(doc(db, 'products', prodId))).data();
-    if (!product) return res.status(404).json({ error: 'Producto no encontrado' });
-
-    const result = await syncProductToMercadoLibre(product);
-    res.json({ success: true, result });
-  } catch (e: any) {
-    res.status(500).json({ error: e?.message || 'No se pudo sincronizar el producto' });
-  }
-});
-
-app.post('/api/mercadolibre/sync/orders', async (req, res) => {
-  try {
-    const token = await getValidMLAccessToken(db);
-    const meResponse = await fetch('https://api.mercadolibre.com/users/me', {
-      headers: { Authorization: `Bearer ${token}` }
-    });
-    const me = await meResponse.json();
-    const userId = me?.id;
-    if (!userId) throw new Error('No se pudo identificar el ID del vendedor en Mercado Libre');
-
-    const ordersData = await mlRequest(db, `/orders/search?seller=${encodeURIComponent(userId)}&sort=date_desc&limit=50`);
-    let processed = 0;
-
-    for (const order of (ordersData?.results || [])) {
-      await applyMercadoLibreOrder(String(order.id));
-      processed++;
-    }
-
-    res.json({
-      success: true,
-      processed,
-      message: `Se sincronizaron ${processed} ventas recientes de Mercado Libre.`
-    });
-  } catch (e: any) {
-    console.error('Error fetching ML orders:', e);
-    res.status(500).json({ error: e?.message || 'No se pudieron consultar las ventas de Mercado Libre' });
-  }
-});
-
-app.post('/api/webhooks/mercadolibre', (req, res) => {
-  // Respond HTTP 200 immediately to Mercado Libre webhook dispatchers
-  res.status(200).json({ received: true });
-
-  setImmediate(async () => {
-    try {
-      const topic = String(req.body?.topic || '');
-      const resource = String(req.body?.resource || '');
-      const userId = Number(req.body?.user_id || 0);
-
-      if (!resource || !topic) return;
-
-      if (topic === 'orders_v2' || topic === 'orders') {
-        const match = resource.match(/\/orders\/(\d+)/);
-        if (match) {
-          console.log(`[Mercado Libre Webhook] Processing order ${match[1]}`);
-          await applyMercadoLibreOrder(match[1]);
-        }
-      } else if (topic === 'items') {
-        const match = resource.match(/\/items\/([^/?]+)/);
-        if (match) {
-          const itemId = match[1];
-          const product = await findProductByMLItemId(itemId);
-          if (product) {
-            const remote = await mlRequest(db, `/items/${encodeURIComponent(itemId)}`);
-            const ml = {
-              ...(product.mercadoLibre || {}),
-              itemId,
-              status: remote?.status || 'active',
-              permalink: remote?.permalink,
-              lastSyncAt: Date.now(),
-              lastSyncStatus: 'ok'
-            };
-            const updated = { ...product, mercadoLibre: ml };
-            localProductsCache.set(String(product.id), updated);
-            saveProductsToDisk();
-            await setDoc(doc(db, 'products', String(product.id)), { mercadoLibre: ml }, { merge: true }).catch(() => {});
-          }
-        }
-      }
-
-      if (userId) {
-        console.log(`[Mercado Libre Webhook] Processed topic=${topic}, user=${userId}, resource=${resource}`);
-      }
-    } catch (err) {
-      console.error('[Mercado Libre Webhook error]:', err);
-    }
-  });
-});
-
 app.get('/api/products', async (req, res) => {
   try {
     // Sync tombstones so deleted items never return or re-sync across containers
@@ -1849,7 +1364,7 @@ app.get('/api/products/:id', async (req, res) => {
 
 app.post('/api/products', async (req, res) => {
   try {
-    const { id: reqId, code, sku, name, description, category, brand, price, stock, minStock, maxStock, image, images, isFeatured, isRefurbished, isNewProduct, condition, applianceType, mercadoLibre } = req.body;
+    const { id: reqId, code, sku, name, description, category, brand, price, stock, minStock, maxStock, image, images, isFeatured, isRefurbished, isNewProduct, condition, applianceType } = req.body;
     const trimmedName = name ? String(name).trim() : '';
     if (!trimmedName) {
       return res.status(400).json({ error: 'El nombre del repuesto o equipo es obligatorio' });
@@ -1891,8 +1406,7 @@ app.post('/api/products', async (req, res) => {
       isRefurbished: Boolean(isRefurbished),
       isNewProduct: Boolean(isNewProduct),
       condition: condition ? String(condition).trim() : (isNewProduct ? 'Nuevo (Sin uso)' : (isRefurbished ? 'Reacondicionado' : 'Nuevo')),
-      applianceType: applianceType ? String(applianceType).trim() : '',
-      mercadoLibre: mercadoLibre && typeof mercadoLibre === 'object' ? mercadoLibre : null
+      applianceType: applianceType ? String(applianceType).trim() : ''
     };
 
     // Sanitize images and keep payload well below Firestore 1MB threshold
@@ -1911,12 +1425,6 @@ app.post('/api/products', async (req, res) => {
       console.warn(`[Products] Firestore background save notice for ${id}:`, e);
     });
 
-    if (newProduct.mercadoLibre?.itemId) {
-      syncProductToMercadoLibre(newProduct).catch(err => {
-        console.warn('[Mercado Libre] product create sync error:', err?.message || err);
-      });
-    }
-
     console.log(`[Products] Successfully registered new product: ${id} ("${newProduct.name}")`);
     res.status(201).json(newProduct);
   } catch(e: any) {
@@ -1931,7 +1439,7 @@ app.put('/api/products/:id', async (req, res) => {
     let existing: any = localProductsCache.get(id) || {};
     const now = Date.now();
 
-    const { code, sku, name, description, category, brand, price, stock, minStock, maxStock, image, images, isFeatured, isRefurbished, isNewProduct, condition, applianceType, mercadoLibre } = req.body;
+    const { code, sku, name, description, category, brand, price, stock, minStock, maxStock, image, images, isFeatured, isRefurbished, isNewProduct, condition, applianceType } = req.body;
 
     let updatedProduct: any = {
       ...existing,
@@ -1954,8 +1462,7 @@ app.put('/api/products/:id', async (req, res) => {
       isRefurbished: isRefurbished !== undefined ? Boolean(isRefurbished) : Boolean(existing.isRefurbished),
       isNewProduct: isNewProduct !== undefined ? Boolean(isNewProduct) : Boolean(existing.isNewProduct),
       condition: condition !== undefined ? String(condition).trim() : (existing.condition || 'Nuevo'),
-      applianceType: applianceType !== undefined ? String(applianceType).trim() : (existing.applianceType || ''),
-      mercadoLibre: mercadoLibre !== undefined ? mercadoLibre : existing.mercadoLibre
+      applianceType: applianceType !== undefined ? String(applianceType).trim() : (existing.applianceType || '')
     };
 
     updatedProduct = sanitizeProductPayload(updatedProduct);
@@ -1972,12 +1479,6 @@ app.put('/api/products/:id', async (req, res) => {
     saveProductToFirestoreWithRetry(id, updatedProduct).catch(e => {
       console.warn(`[Products] Firestore background PUT notice for ${id}:`, e);
     });
-
-    if (updatedProduct.mercadoLibre?.itemId) {
-      syncProductToMercadoLibre(updatedProduct).catch(err => {
-        console.warn('[Mercado Libre] product update sync error:', err?.message || err);
-      });
-    }
 
     console.log(`[Products] Successfully updated product: ${id} ("${updatedProduct.name}")`);
     res.json(updatedProduct);
@@ -2113,8 +1614,7 @@ app.post('/api/orders', async (req, res) => {
             quantity: qty,
             name: product.name,
             price,
-            code: product.code || product.sku || '',
-            mercadoLibreItemId: product?.mercadoLibre?.itemId || null
+            code: product.code || product.sku || ''
           });
         }
 
@@ -2137,17 +1637,12 @@ app.post('/api/orders', async (req, res) => {
         tx.set(doc(db, 'orders', id), newOrder);
       });
 
-      // Update in-memory cache and trigger ML sync
+      // Update in-memory cache
       for (const item of orderItems) {
         const pSnap = await getDoc(doc(db, 'products', String(item.productId)));
         if (pSnap.exists()) {
           const updated = { ...pSnap.data(), id: pSnap.id } as any;
           localProductsCache.set(String(updated.id), updated);
-          if (updated.mercadoLibre?.itemId) {
-            syncProductToMercadoLibre(updated).catch(err => {
-              console.warn('[Mercado Libre] web order stock sync error:', err?.message || err);
-            });
-          }
         }
       }
       saveProductsToDisk();
@@ -2541,7 +2036,6 @@ app.get('/api/repairs/:id/print', async (req, res) => {
     const clientName = repair.customer?.name || repair.customerName || 'Cliente Particular';
     const clientPhone = repair.customer?.phone || repair.phone || 'Sin teléfono';
     const clientAddress = repair.customer?.address || repair.address || 'En local (Av. Casey 1234)';
-    const clientEmail = repair.customer?.email || repair.email || 'No especificado';
     const hasWa = repair.hasWhatsapp !== undefined ? repair.hasWhatsapp : (repair.customer?.hasWhatsapp !== undefined ? repair.customer.hasWhatsapp : true);
     const waClarification = repair.whatsappClarification || repair.customer?.whatsappClarification || repair.contactMethod || '';
     const appliance = repair.applianceType || 'Electrodoméstico';
@@ -3316,11 +2810,6 @@ app.post('/api/pos/sale', async (req, res) => {
       if (!pSnap.exists()) continue;
       const product = { ...pSnap.data(), id: pSnap.id } as any;
       localProductsCache.set(String(product.id), product);
-      if (product.mercadoLibre?.itemId) {
-        syncProductToMercadoLibre(product).catch(err => {
-          console.warn('[Mercado Libre] POS sale stock sync error:', err?.message || err);
-        });
-      }
     }
     saveProductsToDisk();
 
@@ -3417,11 +2906,6 @@ app.post('/api/pos/invoice', async (req, res) => {
       if (!pSnap.exists()) continue;
       const product = { ...pSnap.data(), id: pSnap.id } as any;
       localProductsCache.set(String(product.id), product);
-      if (product.mercadoLibre?.itemId) {
-        syncProductToMercadoLibre(product).catch(err => {
-          console.warn('[Mercado Libre] POS invoice stock sync error:', err?.message || err);
-        });
-      }
     }
     saveProductsToDisk();
 

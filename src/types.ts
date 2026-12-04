@@ -17,16 +17,6 @@ export interface Product {
   isNewProduct?: boolean;
   condition?: string;
   applianceType?: string;
-  mercadoLibre?: {
-    itemId?: string;
-    permalink?: string;
-    status?: string;
-    categoryId?: string;
-    listingTypeId?: string;
-    lastSyncAt?: number;
-    lastSyncStatus?: 'ok' | 'error' | 'pending';
-    lastSyncError?: string;
-  };
   createdAt?: number | any;
   updatedAt?: number | any;
 }

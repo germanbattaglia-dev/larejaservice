@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowRight, ShoppingBag, ShieldCheck, MessageCircle, MapPin, Truck, CheckCircle2, Store, Search, ShoppingCart, Filter, X, Heart, Sparkles } from 'lucide-react';
+import { ArrowRight, ShoppingBag, ShieldCheck, MessageCircle, MapPin, Truck, CheckCircle2, Store, Search, ShoppingCart, Filter, X, Heart } from 'lucide-react';
 import LilianaLogo from '../components/LilianaLogo';
 import PromoBanner from '../components/ui/PromoBanner';
 import { Product } from '../types';
@@ -23,7 +23,6 @@ export default function Home() {
   const [loading, setLoading] = useState(() => products.length === 0);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Todos');
-  const [lightboxProduct, setLightboxProduct] = useState<Product | null>(null);
 
   const loadHomeData = () => {
     Promise.all([

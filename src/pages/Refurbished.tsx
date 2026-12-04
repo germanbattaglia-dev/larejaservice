@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { Search, ShieldCheck, Wrench, Sparkles, CheckCircle2, MessageCircle, ArrowRight, Flame, Filter, RefreshCw, Tag, Share2, Eye } from 'lucide-react';
+import { Search, ShieldCheck, Wrench, Sparkles, CheckCircle2, MessageCircle, ArrowRight, Filter, RefreshCw, Share2, Eye } from 'lucide-react';
 import { Product } from '../types';
 import SocialPostModal from '../components/admin/SocialPostModal';
 import { cn } from '../lib/utils';

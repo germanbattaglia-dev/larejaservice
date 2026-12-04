@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { FlameLogo } from '../ui/FlameLogo';
 import { WhatsAppFAB } from '../ui/WhatsAppFAB';
 import { WishlistDrawer } from '../ui/WishlistDrawer';
-import { Menu, X, MessageCircle, Lock, ArrowLeft, Phone, Mail, Package, Heart } from 'lucide-react';
+import { Menu, X, MessageCircle, Lock, ArrowLeft, Mail, Package, Heart } from 'lucide-react';
 import { useFavorites } from '../../lib/wishlistStorage';
 import { cn } from '../../lib/utils';
 
